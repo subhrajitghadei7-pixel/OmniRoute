@@ -24,6 +24,21 @@ function parseHeader(kv) {
   return { name: kv.slice(0, eq), value: kv.slice(eq + 1) };
 }
 
+function resolveNodeEndpoint(opts, cmd) {
+  if (opts.endpoint) {
+    return { endpoint: opts.endpoint, apiFetchOpts: cmd.optsWithGlobals() };
+  }
+  if (opts.nodeUrl) {
+    return { endpoint: opts.nodeUrl, apiFetchOpts: cmd.optsWithGlobals() };
+  }
+  const globals = cmd.optsWithGlobals?.() ?? {};
+  if (globals.baseUrl) {
+    const { baseUrl, ...rest } = globals;
+    return { endpoint: globals.baseUrl, apiFetchOpts: rest };
+  }
+  return { endpoint: undefined, apiFetchOpts: globals };
+}
+
 const nodeSchema = [
   { key: "id", header: "Node ID", width: 22 },
   { key: "provider", header: "Provider", width: 16 },
@@ -70,7 +85,8 @@ export function registerNodes(program) {
   nodes
     .command("add")
     .requiredOption("--provider <p>", t("nodes.add.provider"))
-    .requiredOption("--endpoint <url>", t("nodes.add.baseUrl"))
+    .option("--endpoint <url>", t("nodes.add.baseUrl"))
+    .option("--base-url <url>", t("nodes.add.baseUrl"))
     .option("--name <n>", t("nodes.add.name"))
     .option("--weight <w>", t("nodes.add.weight"), parseInt, 100)
     .option("--region <r>", t("nodes.add.region"))
@@ -81,9 +97,14 @@ export function registerNodes(program) {
       []
     )
     .action(async (opts, cmd) => {
+      const { endpoint, apiFetchOpts } = resolveNodeEndpoint(opts, cmd);
+      if (!endpoint) {
+        process.stderr.write(`error: required option '--endpoint <url>' or '--base-url <url>' not specified\n`);
+        process.exit(1);
+      }
       const body = {
         provider: opts.provider,
-        baseUrl: opts.endpoint,
+        baseUrl: endpoint,
         name: opts.name,
         weight: opts.weight,
         region: opts.region,
@@ -91,7 +112,7 @@ export function registerNodes(program) {
         headers: opts.authHeader?.length ? opts.authHeader : undefined,
       };
       const res = await apiFetch("/api/provider-nodes", {
-        ...cmd.optsWithGlobals(),
+        ...apiFetchOpts,
         method: "POST",
         body,
       });
@@ -99,24 +120,26 @@ export function registerNodes(program) {
         process.stderr.write(`Error: ${res.status}\n`);
         process.exit(1);
       }
-      emit(await res.json(), cmd.optsWithGlobals());
+      emit(await res.json(), apiFetchOpts);
     });
 
   nodes
     .command("update <nodeId>")
     .option("--endpoint <url>", t("nodes.update.baseUrl"))
+    .option("--base-url <url>", t("nodes.update.baseUrl"))
     .option("--name <n>", t("nodes.update.name"))
     .option("--weight <w>", t("nodes.update.weight"), parseInt)
     .option("--region <r>", t("nodes.update.region"))
     .option("--enabled <b>", t("nodes.update.enabled"), (v) => v === "true")
     .action(async (id, opts, cmd) => {
+      const { endpoint, apiFetchOpts } = resolveNodeEndpoint(opts, cmd);
       const body = {};
-      if (opts.endpoint !== undefined) body.baseUrl = opts.endpoint;
+      if (endpoint !== undefined) body.baseUrl = endpoint;
       for (const k of ["name", "weight", "region", "enabled"]) {
         if (opts[k] !== undefined) body[k] = opts[k];
       }
       const res = await apiFetch(`/api/provider-nodes/${id}`, {
-        ...cmd.optsWithGlobals(),
+        ...apiFetchOpts,
         method: "PUT",
         body,
       });
@@ -124,7 +147,7 @@ export function registerNodes(program) {
         process.stderr.write(`Error: ${res.status}\n`);
         process.exit(1);
       }
-      emit(await res.json(), cmd.optsWithGlobals());
+      emit(await res.json(), apiFetchOpts);
     });
 
   nodes
@@ -145,13 +168,19 @@ export function registerNodes(program) {
 
   nodes
     .command("validate")
-    .requiredOption("--endpoint <url>", t("nodes.validate.baseUrl"))
+    .option("--endpoint <url>", t("nodes.validate.baseUrl"))
+    .option("--base-url <url>", t("nodes.validate.baseUrl"))
     .requiredOption("--provider <p>", t("nodes.validate.provider"))
     .action(async (opts, cmd) => {
+      const { endpoint, apiFetchOpts } = resolveNodeEndpoint(opts, cmd);
+      if (!endpoint) {
+        process.stderr.write(`error: required option '--endpoint <url>' or '--base-url <url>' not specified\n`);
+        process.exit(1);
+      }
       const res = await apiFetch("/api/provider-nodes/validate", {
-        ...cmd.optsWithGlobals(),
+        ...apiFetchOpts,
         method: "POST",
-        body: { baseUrl: opts.endpoint, provider: opts.provider },
+        body: { baseUrl: endpoint, provider: opts.provider },
       });
       if (!res.ok) {
         process.stderr.write(`Error: ${res.status}\n`);
